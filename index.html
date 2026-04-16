@@ -1,0 +1,672 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VIN Decoder</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #0f0f13;
+      --surface: #1c1c24;
+      --border: #2e2e3a;
+      --accent: #6c63ff;
+      --accent-dim: #3a3560;
+      --text: #e8e8f0;
+      --muted: #888;
+      --dim: #555;
+      --error: #ff6b6b;
+
+      --wmi: #4f9cf9;
+      --vds: #a78bfa;
+      --check: #f59e0b;
+      --year: #34d399;
+      --plant: #f97316;
+      --seq: #64748b;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 48px 16px 80px;
+    }
+
+    header {
+      text-align: center;
+      margin-bottom: 36px;
+    }
+    header h1 { font-size: 1.9rem; font-weight: 700; color: #fff; letter-spacing: -0.5px; }
+    header p { margin-top: 6px; color: var(--muted); font-size: 0.85rem; }
+
+    .main { width: 100%; max-width: 820px; }
+
+    /* ── Search row ── */
+    .decode-row {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 24px;
+    }
+    .decode-row input[type="text"] {
+      flex: 1;
+      padding: 13px 18px;
+      font-size: 1rem;
+      font-family: "SF Mono", "Fira Code", monospace;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: 10px;
+      color: #fff;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+    .decode-row input[type="text"]::placeholder { letter-spacing: 1px; text-transform: none; color: var(--dim); }
+    .decode-row input[type="text"]:focus { border-color: var(--accent); }
+    .decode-row button {
+      padding: 13px 22px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 10px;
+      cursor: pointer;
+      transition: background 0.2s, transform 0.1s;
+      white-space: nowrap;
+    }
+    .decode-row button:hover { background: #5a52e0; }
+    .decode-row button:active { transform: scale(0.97); }
+    .decode-row button:disabled { background: #3a3a4a; cursor: not-allowed; }
+
+    #status { font-size: 0.85rem; color: var(--muted); min-height: 18px; margin-bottom: 16px; }
+    #status.error { color: var(--error); }
+
+    .spinner {
+      display: none;
+      width: 18px; height: 18px;
+      border: 2px solid #333;
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.6s linear infinite;
+      margin: 0 auto 16px;
+    }
+    .spinner.visible { display: block; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── Cards ── */
+    .card {
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: 14px;
+      padding: 22px 24px;
+      margin-bottom: 18px;
+    }
+
+    .card-title {
+      font-size: 0.72rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 1.5px;
+      color: var(--dim);
+      margin-bottom: 16px;
+    }
+
+    /* ── Vehicle summary ── */
+    .vehicle-summary .make-model { font-size: 1.5rem; font-weight: 700; color: #fff; }
+    .vehicle-summary .sub { margin-top: 5px; font-size: 0.9rem; color: var(--muted); }
+    .vehicle-summary .vin-mono {
+      margin-top: 14px;
+      font-family: "SF Mono", "Fira Code", monospace;
+      font-size: 0.82rem;
+      color: var(--accent);
+      letter-spacing: 2px;
+    }
+
+    /* ── VIN Matrix ── */
+    .vin-matrix { overflow-x: auto; }
+
+    .vin-chars {
+      display: flex;
+      gap: 4px;
+      margin-bottom: 10px;
+      min-width: max-content;
+    }
+    .vin-char {
+      width: 40px; height: 48px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      border-radius: 7px;
+      border: 1.5px solid transparent;
+      font-family: "SF Mono", "Fira Code", monospace;
+      font-size: 1rem;
+      font-weight: 700;
+      color: #fff;
+      cursor: default;
+      position: relative;
+    }
+    .vin-char .pos-num {
+      position: absolute;
+      top: 3px;
+      font-size: 0.55rem;
+      font-weight: 400;
+      opacity: 0.6;
+      letter-spacing: 0;
+    }
+    .vin-char.wmi  { background: color-mix(in srgb, var(--wmi) 20%, transparent); border-color: var(--wmi); color: var(--wmi); }
+    .vin-char.vds  { background: color-mix(in srgb, var(--vds) 20%, transparent); border-color: var(--vds); color: var(--vds); }
+    .vin-char.chk  { background: color-mix(in srgb, var(--check) 20%, transparent); border-color: var(--check); color: var(--check); }
+    .vin-char.yr   { background: color-mix(in srgb, var(--year) 20%, transparent); border-color: var(--year); color: var(--year); }
+    .vin-char.plt  { background: color-mix(in srgb, var(--plant) 20%, transparent); border-color: var(--plant); color: var(--plant); }
+    .vin-char.seq  { background: color-mix(in srgb, var(--seq) 20%, transparent); border-color: var(--seq); color: #94a3b8; }
+
+    .vin-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 20px;
+      margin-bottom: 18px;
+    }
+    .legend-item { display: flex; align-items: center; gap: 7px; font-size: 0.78rem; color: var(--muted); }
+    .legend-dot { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
+
+    .matrix-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.83rem;
+    }
+    .matrix-table th {
+      text-align: left;
+      padding: 6px 10px;
+      font-size: 0.68rem;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      color: var(--dim);
+      border-bottom: 1px solid var(--border);
+    }
+    .matrix-table td {
+      padding: 8px 10px;
+      border-bottom: 1px solid #1e1e28;
+      vertical-align: middle;
+    }
+    .matrix-table tr:last-child td { border-bottom: none; }
+    .matrix-table .char-cell {
+      font-family: "SF Mono", "Fira Code", monospace;
+      font-weight: 700;
+      font-size: 0.95rem;
+    }
+    .matrix-table .section-badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 0.68rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .badge-wmi  { background: color-mix(in srgb, var(--wmi) 20%, transparent); color: var(--wmi); }
+    .badge-vds  { background: color-mix(in srgb, var(--vds) 20%, transparent); color: var(--vds); }
+    .badge-chk  { background: color-mix(in srgb, var(--check) 20%, transparent); color: var(--check); }
+    .badge-yr   { background: color-mix(in srgb, var(--year) 20%, transparent); color: var(--year); }
+    .badge-plt  { background: color-mix(in srgb, var(--plant) 20%, transparent); color: var(--plant); }
+    .badge-seq  { background: color-mix(in srgb, var(--seq) 20%, transparent); color: #94a3b8; }
+
+    /* ── Logistics fields ── */
+    .logistics-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      margin-bottom: 14px;
+    }
+    @media (max-width: 520px) { .logistics-grid { grid-template-columns: 1fr; } }
+
+    .field-group label {
+      display: block;
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      color: var(--dim);
+      margin-bottom: 6px;
+    }
+    .field-group .field-hint {
+      font-size: 0.68rem;
+      color: #444;
+      margin-top: -4px;
+      margin-bottom: 6px;
+    }
+    .field-group input[type="date"],
+    .field-group textarea {
+      width: 100%;
+      padding: 10px 12px;
+      background: #13131a;
+      border: 1.5px solid var(--border);
+      border-radius: 8px;
+      color: var(--text);
+      font-size: 0.9rem;
+      font-family: inherit;
+      outline: none;
+      transition: border-color 0.2s;
+      color-scheme: dark;
+    }
+    .field-group input[type="date"]:focus,
+    .field-group textarea:focus { border-color: var(--accent); }
+    .field-group textarea { resize: vertical; min-height: 80px; }
+
+    /* ── Field filter / decoded results ── */
+    .filter-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .filter-row input {
+      flex: 1;
+      padding: 9px 14px;
+      background: #13131a;
+      border: 1.5px solid var(--border);
+      border-radius: 8px;
+      color: var(--text);
+      font-size: 0.88rem;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+    .filter-row input:focus { border-color: var(--accent); }
+    .filter-row input::placeholder { color: var(--dim); }
+    #field-count { font-size: 0.78rem; color: var(--dim); white-space: nowrap; }
+
+    .fields-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+      gap: 10px;
+    }
+    .field-card {
+      background: #13131a;
+      border: 1.5px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+    }
+    .field-card .f-label {
+      font-size: 0.68rem;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      color: var(--dim);
+      margin-bottom: 4px;
+    }
+    .field-card .f-value {
+      font-size: 0.88rem;
+      color: var(--text);
+      font-weight: 500;
+      word-break: break-word;
+    }
+
+    .no-match { font-size: 0.85rem; color: var(--dim); padding: 8px 0; }
+
+    .error-badge {
+      background: #2a1a1a;
+      border: 1.5px solid #5a2020;
+      border-radius: 10px;
+      padding: 16px 20px;
+      color: #ff8080;
+      font-size: 0.88rem;
+    }
+
+    footer { margin-top: 60px; font-size: 0.72rem; color: #3a3a4a; text-align: center; }
+    footer a { color: #555; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>VIN Decoder</h1>
+  <p>NHTSA vPIC API &mdash; no key required</p>
+</header>
+
+<div class="main">
+
+  <div class="decode-row">
+    <input id="vin-input" type="text" maxlength="17" placeholder="Enter 17-character VIN…"
+      autocomplete="off" spellcheck="false" />
+    <button id="decode-btn" onclick="decode()">Decode</button>
+  </div>
+
+  <div id="status"></div>
+  <div class="spinner" id="spinner"></div>
+
+  <div id="results"></div>
+
+</div>
+
+<footer>Data from <a href="https://vpic.nhtsa.dot.gov/" target="_blank" rel="noopener">NHTSA vPIC</a></footer>
+
+<script>
+// ─── Model year encoding (VIN position 10) ───────────────────────────────────
+const YEAR_MAP = {
+  A:1980,B:1981,C:1982,D:1983,E:1984,F:1985,G:1986,H:1987,
+  J:1988,K:1989,L:1990,M:1991,N:1992,P:1993,R:1994,S:1995,
+  T:1996,V:1997,W:1998,X:1999,Y:2000,
+  '1':2001,'2':2002,'3':2003,'4':2004,'5':2005,'6':2006,'7':2007,'8':2008,'9':2009,
+  // cycle repeats from 2010
+};
+// 2010+ shares codes with 1980+, resolved by context (model year from API)
+const YEAR_MAP2 = {
+  A:2010,B:2011,C:2012,D:2013,E:2014,F:2015,G:2016,H:2017,
+  J:2018,K:2019,L:2020,M:2021,N:2022,P:2023,R:2024,S:2025,T:2026
+};
+
+// ─── VIN position descriptions ───────────────────────────────────────────────
+function buildMatrixRows(vin, fields) {
+  const rows = [];
+  const chars = vin.split('');
+
+  const wmiDesc = fields['Manufacturer Id']
+    ? `WMI — ${fields['Make'] || ''} / ${fields['ManufacturerName'] || 'Manufacturer'}`
+    : 'WMI — World Manufacturer Identifier';
+
+  // Positions 1-3: WMI
+  for (let i = 0; i < 3; i++) {
+    rows.push({
+      pos: i + 1, char: chars[i], cls: 'wmi', badge: 'WMI',
+      description: i === 0 ? 'Country of manufacture' : i === 1 ? 'Manufacturer identifier' : 'Vehicle type / division',
+      decoded: i === 0 ? decodeWMICountry(chars[0]) : i === 2 ? (fields['Make'] || '') : (fields['ManufacturerName'] || ''),
+    });
+  }
+
+  // Positions 4-8: VDS
+  const vdsDescs = [
+    { desc: 'Vehicle line / model', val: fields['Model'] || '' },
+    { desc: 'Series / restraint system', val: fields['Series'] || fields['Series2'] || '' },
+    { desc: 'Body type', val: fields['BodyClass'] || '' },
+    { desc: 'Engine type', val: [fields['EngineConfiguration'], fields['EngineCylinders'] ? fields['EngineCylinders'] + ' cyl' : '', fields['DisplacementL'] ? fields['DisplacementL'] + 'L' : ''].filter(Boolean).join(', ') },
+    { desc: 'Drive / transmission', val: fields['DriveType'] || '' },
+  ];
+  for (let i = 0; i < 5; i++) {
+    rows.push({
+      pos: i + 4, char: chars[i + 3], cls: 'vds', badge: 'VDS',
+      description: vdsDescs[i].desc,
+      decoded: vdsDescs[i].val,
+    });
+  }
+
+  // Position 9: Check digit
+  rows.push({
+    pos: 9, char: chars[8], cls: 'chk', badge: 'Check',
+    description: 'Check digit (0–9 or X)',
+    decoded: 'Validates VIN integrity',
+  });
+
+  // Position 10: Model year
+  const yrChar = chars[9].toUpperCase();
+  const yrVal = fields['ModelYear'] || YEAR_MAP2[yrChar] || YEAR_MAP[yrChar] || '';
+  rows.push({
+    pos: 10, char: chars[9], cls: 'yr', badge: 'Year',
+    description: 'Model year code',
+    decoded: yrVal ? String(yrVal) : '',
+  });
+
+  // Position 11: Plant
+  rows.push({
+    pos: 11, char: chars[10], cls: 'plt', badge: 'Plant',
+    description: 'Assembly plant code',
+    decoded: [fields['PlantCity'], fields['PlantState'], fields['PlantCountry']].filter(Boolean).join(', '),
+  });
+
+  // Positions 12-17: Sequence
+  const seqNum = vin.slice(11);
+  for (let i = 0; i < 6; i++) {
+    rows.push({
+      pos: i + 12, char: chars[i + 11], cls: 'seq', badge: 'Sequence',
+      description: i === 0 ? 'Sequential production number' : '',
+      decoded: i === 0 ? seqNum + ' (production sequence)' : '',
+    });
+  }
+
+  return rows;
+}
+
+function decodeWMICountry(c) {
+  const map = {
+    A:'South Africa',B:'Angola/Côte d\'Ivoire',C:'Benin/Egypt',D:'Germany',E:'Austria/Finland',
+    F:'France/Belgium',G:'Greece',H:'Hungary/Finland',J:'Japan',K:'South Korea',
+    L:'China',M:'India',N:'Netherlands/Mexico',P:'Philippines',R:'Romania',
+    S:'UK/Poland/Sweden',T:'Switzerland/Thailand',U:'USA (Navistar)',V:'France/Austria/Belgium/Yugoslavia',
+    W:'Germany',X:'Russia/Kazakhstan',Y:'Sweden/Finland/Belgium',Z:'Italy',
+    '1':'USA','2':'Canada','3':'Mexico','4':'USA','5':'USA','6':'Australia','7':'New Zealand',
+    '8':'Argentina','9':'Brazil',
+  };
+  return map[c.toUpperCase()] || '';
+}
+
+// ─── Field groups for decoded results ───────────────────────────────────────
+const FIELD_GROUPS = [
+  { label:'Make', key:'Make' },
+  { label:'Model', key:'Model' },
+  { label:'Year', key:'ModelYear' },
+  { label:'Trim', key:'Trim' },
+  { label:'Series', key:'Series' },
+  { label:'Vehicle Type', key:'VehicleType' },
+  { label:'Body Style', key:'BodyClass' },
+  { label:'Doors', key:'Doors' },
+  { label:'Seats', key:'Seats' },
+  { label:'Seat Rows', key:'SeatRows' },
+  { label:'Manufacturer', key:'ManufacturerName' },
+  { label:'Plant City', key:'PlantCity' },
+  { label:'Plant State', key:'PlantState' },
+  { label:'Plant Country', key:'PlantCountry' },
+  { label:'Fuel Type', key:'FuelTypePrimary' },
+  { label:'Fuel Type (Secondary)', key:'FuelTypeSecondary' },
+  { label:'Electrification', key:'ElectrificationLevel' },
+  { label:'Engine Config', key:'EngineConfiguration' },
+  { label:'Cylinders', key:'EngineCylinders' },
+  { label:'Displacement (L)', key:'DisplacementL' },
+  { label:'Displacement (cc)', key:'DisplacementCC' },
+  { label:'Horsepower', key:'EngineHP' },
+  { label:'Horsepower (to)', key:'EngineHP_to' },
+  { label:'Engine Model', key:'EngineModel' },
+  { label:'Transmission', key:'TransmissionStyle' },
+  { label:'Transmission Speeds', key:'TransmissionSpeeds' },
+  { label:'Drive Type', key:'DriveType' },
+  { label:'Wheelbase (in)', key:'WheelBaseShort' },
+  { label:'GVWR', key:'GVWR' },
+  { label:'Airbags (Front)', key:'AirBagLocFront' },
+  { label:'Airbags (Side)', key:'AirBagLocSide' },
+  { label:'Airbags (Curtain)', key:'AirBagLocCurtain' },
+  { label:'Airbags (Knee)', key:'AirBagLocKnee' },
+  { label:'Brake System', key:'BrakeSystemType' },
+  { label:'Traction Control', key:'TractionControl' },
+  { label:'ESC', key:'ESCInd' },
+  { label:'TPMS', key:'TPMS' },
+  { label:'Pedestrian Alert', key:'AutomaticPedestrianAlertingSound' },
+  { label:'NCSA Note', key:'NCSANote' },
+];
+
+// ─── State ───────────────────────────────────────────────────────────────────
+let currentFields = {};
+let currentVIN = '';
+
+const vinInput = document.getElementById('vin-input');
+const btn = document.getElementById('decode-btn');
+const statusEl = document.getElementById('status');
+const spinner = document.getElementById('spinner');
+const resultsEl = document.getElementById('results');
+
+vinInput.addEventListener('keydown', e => { if (e.key === 'Enter') decode(); });
+
+// ─── Decode ──────────────────────────────────────────────────────────────────
+async function decode() {
+  const vin = vinInput.value.trim().toUpperCase();
+  if (!vin) { setStatus('Please enter a VIN.', true); return; }
+  if (vin.length !== 17) { setStatus(`VINs are exactly 17 characters (you entered ${vin.length}).`, true); return; }
+  if (/[IOQ]/.test(vin)) { setStatus('VINs cannot contain I, O, or Q.', true); return; }
+
+  setStatus('');
+  resultsEl.innerHTML = '';
+  spinner.classList.add('visible');
+  btn.disabled = true;
+
+  try {
+    const res = await fetch(`https://vpic.nhtsa.dot.gov/api/vehicles/decodevin/${encodeURIComponent(vin)}?format=json`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+
+    const fields = {};
+    for (const item of data.Results) {
+      if (item.Value && item.Value.trim() && item.Value !== 'Not Applicable') {
+        fields[item.Variable] = item.Value.trim();
+      }
+    }
+
+    if (!fields['Make'] && !fields['Model']) {
+      resultsEl.innerHTML = `<div class="error-badge">No vehicle found for VIN <strong>${vin}</strong>. Double-check and try again.</div>`;
+      return;
+    }
+
+    currentFields = fields;
+    currentVIN = vin;
+    render(vin, fields);
+  } catch (err) {
+    resultsEl.innerHTML = `<div class="error-badge">Request failed: ${err.message}</div>`;
+  } finally {
+    spinner.classList.remove('visible');
+    btn.disabled = false;
+  }
+}
+
+// ─── Render ──────────────────────────────────────────────────────────────────
+function render(vin, fields) {
+  const make = fields['Make'] || '';
+  const model = fields['Model'] || '';
+  const year = fields['ModelYear'] || '';
+  const type = fields['VehicleType'] || '';
+  const body = fields['BodyClass'] || '';
+  const today = new Date().toISOString().slice(0, 10);
+
+  const matrixRows = buildMatrixRows(vin, fields);
+
+  const charBlocks = matrixRows.map(r =>
+    `<div class="vin-char ${r.cls}" title="Pos ${r.pos}: ${r.description}">
+      <span class="pos-num">${r.pos}</span>${r.char}
+    </div>`
+  ).join('');
+
+  const tableRows = matrixRows.map(r => `
+    <tr>
+      <td style="color:var(--dim);text-align:center;width:36px">${r.pos}</td>
+      <td class="char-cell" style="color:var(--${r.cls === 'wmi' ? 'wmi' : r.cls === 'vds' ? 'vds' : r.cls === 'chk' ? 'check' : r.cls === 'yr' ? 'year' : r.cls === 'plt' ? 'plant' : 'seq'})">${r.char}</td>
+      <td><span class="section-badge badge-${r.cls}">${r.badge}</span></td>
+      <td style="color:var(--muted)">${r.description}</td>
+      <td style="color:var(--text)">${r.decoded}</td>
+    </tr>
+  `).join('');
+
+  const allFields = FIELD_GROUPS.filter(f => fields[f.key]);
+
+  resultsEl.innerHTML = `
+
+    <!-- Summary -->
+    <div class="card vehicle-summary">
+      <div class="make-model">${year} ${make} ${model}</div>
+      <div class="sub">${[type, body].filter(Boolean).join(' — ')}</div>
+      <div class="vin-mono">${vin}</div>
+    </div>
+
+    <!-- VIN Matrix -->
+    <div class="card">
+      <div class="card-title">VIN Breakdown Matrix</div>
+      <div class="vin-matrix">
+        <div class="vin-legend">
+          <div class="legend-item"><div class="legend-dot" style="background:var(--wmi)"></div>WMI (1–3) World Manufacturer</div>
+          <div class="legend-item"><div class="legend-dot" style="background:var(--vds)"></div>VDS (4–8) Vehicle Descriptor</div>
+          <div class="legend-item"><div class="legend-dot" style="background:var(--check)"></div>Check Digit (9)</div>
+          <div class="legend-item"><div class="legend-dot" style="background:var(--year)"></div>Model Year (10)</div>
+          <div class="legend-item"><div class="legend-dot" style="background:var(--plant)"></div>Plant (11)</div>
+          <div class="legend-item"><div class="legend-dot" style="background:var(--seq)"></div>Sequence (12–17)</div>
+        </div>
+        <div class="vin-chars">${charBlocks}</div>
+        <table class="matrix-table">
+          <thead>
+            <tr>
+              <th>#</th><th>Char</th><th>Section</th><th>Meaning</th><th>Decoded</th>
+            </tr>
+          </thead>
+          <tbody>${tableRows}</tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Logistics -->
+    <div class="card">
+      <div class="card-title">Logistics & Tracking</div>
+      <div class="logistics-grid">
+        <div class="field-group">
+          <label>Date of Entry (Port Arrival)</label>
+          <input type="date" id="entry-date" />
+        </div>
+        <div class="field-group">
+          <label>ECD — Estimated Completion Date</label>
+          <div class="field-hint">Not encoded in VIN — enter manually</div>
+          <input type="date" id="ecd-date" />
+        </div>
+      </div>
+      <div class="field-group">
+        <label>Notes</label>
+        <textarea id="notes" placeholder="Add notes about this vehicle…"></textarea>
+      </div>
+    </div>
+
+    <!-- Decoded fields with search -->
+    <div class="card">
+      <div class="card-title">All Decoded Fields</div>
+      <div class="filter-row">
+        <input id="field-search" type="text" placeholder="Search fields…" oninput="filterFields()" />
+        <span id="field-count">${allFields.length} fields</span>
+      </div>
+      <div class="fields-grid" id="fields-grid">
+        ${allFields.map(f => `
+          <div class="field-card" data-label="${f.label.toLowerCase()}" data-value="${fields[f.key].toLowerCase()}">
+            <div class="f-label">${f.label}</div>
+            <div class="f-value">${fields[f.key]}</div>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  `;
+}
+
+function filterFields() {
+  const q = document.getElementById('field-search').value.toLowerCase();
+  const cards = document.querySelectorAll('#fields-grid .field-card');
+  let visible = 0;
+  cards.forEach(c => {
+    const match = !q || c.dataset.label.includes(q) || c.dataset.value.includes(q);
+    c.style.display = match ? '' : 'none';
+    if (match) visible++;
+  });
+  document.getElementById('field-count').textContent = `${visible} fields`;
+
+  const grid = document.getElementById('fields-grid');
+  let noMatch = grid.querySelector('.no-match');
+  if (visible === 0) {
+    if (!noMatch) {
+      noMatch = document.createElement('p');
+      noMatch.className = 'no-match';
+      grid.appendChild(noMatch);
+    }
+    noMatch.textContent = `No fields match "${q}"`;
+  } else if (noMatch) {
+    noMatch.remove();
+  }
+}
+
+function setStatus(msg, isError = false) {
+  statusEl.textContent = msg;
+  statusEl.className = isError ? 'error' : '';
+}
+</script>
+</body>
+</html>
